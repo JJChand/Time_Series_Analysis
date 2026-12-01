@@ -1,0 +1,9 @@
+numpy>=1.26
+pandas>=2.1
+scipy>=1.11
+statsmodels>=0.14
+matplotlib>=3.8
+pytest>=8
+
+# Database driver: only needed on the desktop once tsa.data.load_from_database is written
+# psycopg[binary]>=3.1

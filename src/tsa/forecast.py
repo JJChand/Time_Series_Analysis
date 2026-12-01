@@ -1,0 +1,101 @@
+"""Guideline step 7: forecast the held-out values and judge the forecasts honestly.
+
+A forecast is only useful if it beats a naive benchmark:
+    "zero"  tomorrow's return = 0   (random walk in price; use for S&P 500 returns)
+    "last"  tomorrow = today        (random walk; use for log VIX)
+    "mean"  tomorrow = training mean
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from . import config
+from .models import Order, fit_arima
+
+
+def model_forecast(res, steps: int = config.HOLDOUT, alpha: float = config.ALPHA) -> pd.DataFrame:
+    """Point forecast and (1 - alpha) interval for horizons 1..steps."""
+    fc = res.get_forecast(steps=steps)
+    ci = np.asarray(fc.conf_int(alpha=alpha))
+    out = pd.DataFrame({
+        "forecast": np.asarray(fc.predicted_mean),
+        "lower": ci[:, 0],
+        "upper": ci[:, 1],
+    })
+    out.index = pd.RangeIndex(1, steps + 1, name="h")
+    return out
+
+
+def naive_forecast(train: pd.Series, steps: int = config.HOLDOUT, method: str = "last") -> np.ndarray:
+    if method == "last":
+        value = float(train.iloc[-1])
+    elif method == "zero":
+        value = 0.0
+    elif method == "mean":
+        value = float(train.mean())
+    else:
+        raise ValueError("method must be 'last', 'zero' or 'mean'")
+    return np.full(steps, value)
+
+
+def holdout_table(fc: pd.DataFrame, actual: pd.Series, naive: np.ndarray) -> pd.DataFrame:
+    """Side-by-side table for the report: date, actual, forecast, interval, naive, errors."""
+    t = fc.copy()
+    t.insert(0, "date", actual.index[: len(t)])
+    t["actual"] = actual.to_numpy()[: len(t)]
+    t["inside_interval"] = (t["actual"] >= t["lower"]) & (t["actual"] <= t["upper"])
+    t["naive"] = naive[: len(t)]
+    t["model_error"] = t["actual"] - t["forecast"]
+    t["naive_error"] = t["actual"] - t["naive"]
+    return t
+
+
+def accuracy(table: pd.DataFrame) -> pd.Series:
+    """RMSE / MAE for model and naive, plus interval coverage."""
+    m, n = table["model_error"], table["naive_error"]
+    return pd.Series({
+        "RMSE_model": float(np.sqrt((m ** 2).mean())),
+        "RMSE_naive": float(np.sqrt((n ** 2).mean())),
+        "MAE_model": float(m.abs().mean()),
+        "MAE_naive": float(n.abs().mean()),
+        "interval_coverage": float(table["inside_interval"].mean()),
+    })
+
+
+def rolling_origin(
+    y_train: pd.Series,
+    order: Order,
+    naive_method: str,
+    n_origins: int = config.ROLLING_ORIGINS,
+    max_h: int = config.MAX_HORIZON,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """README 5.3: repeat the 1..max_h forecast from many origins.
+
+    Uses ONLY the training data, so the final 5-value hold-out stays untouched.
+    The model order is fixed; parameters are re-estimated at every origin.
+
+    Returns (errors in long format, RMSE by horizon for model vs naive).
+    """
+    y = pd.Series(np.asarray(y_train, dtype=float))
+    T = len(y)
+    first_end = T - max_h - n_origins + 1
+    if first_end < 50:
+        raise ValueError("not enough training data for this many origins")
+
+    rows = []
+    for end in range(first_end, T - max_h + 1):
+        train, future = y.iloc[:end], y.iloc[end:end + max_h].to_numpy()
+        fc = model_forecast(fit_arima(train, order), steps=max_h)["forecast"].to_numpy()
+        nv = naive_forecast(train, max_h, naive_method)
+        for h in range(max_h):
+            rows.append({"origin": end, "h": h + 1, "model_error": future[h] - fc[h], "naive_error": future[h] - nv[h]})
+
+    errors = pd.DataFrame(rows)
+    summary = errors.groupby("h").agg(
+        RMSE_model=("model_error", lambda e: float(np.sqrt((e ** 2).mean()))),
+        RMSE_naive=("naive_error", lambda e: float(np.sqrt((e ** 2).mean()))),
+    )
+    summary["model_beats_naive"] = summary["RMSE_model"] < summary["RMSE_naive"]
+    return errors, summary

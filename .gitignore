@@ -1,0 +1,19 @@
+# Secrets: database credentials live in .env (copy from .env.example), never committed
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Local scratch data (the frozen snapshot in data/snapshot/ IS committed)
+data/cache/
+data/scratch/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/

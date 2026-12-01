@@ -1,14 +1,17 @@
 # Time_Series_Analysis
 
-> **Status: DRAFT proposal, waiting for the group's final decision.**
+> **Status: direction agreed (S&P 500 + VIX); details still in DRAFT.**
 > Items marked 🔲 in [Open decisions](#8-open-decisions-for-the-group) still need a group vote.
 
-**Working title:** *Is market risk more predictable than market returns? A Box–Jenkins comparison of the S&P 500 and the VIX*
+**Working title:** *Is market risk more predictable than market returns? A Box–Jenkins case study of the S&P 500 and the VIX*
+
+> **Why "case study":** our conclusions describe **these two series in this sample window (2023–2026)** only. We do not claim general laws about all markets or all periods; the robustness checks in §5.3 only show how sensitive our own results are.
 
 ---
 
 ## Contents
 0. [Glossary (read this first if you're new to finance)](#0-glossary-read-this-first-if-youre-new-to-finance)
+   - [Why does the S&P 500 stand for return and the VIX for risk?](#why-does-the-sp-500-stand-for-return-and-the-vix-for-risk)
 1. [Motivation: why most stock projects are limited](#1-motivation-why-most-stock-projects-are-limited)
 2. [Main research question](#2-main-research-question)
 3. [Scope](#3-scope)
@@ -17,6 +20,7 @@
 6. [Expected findings](#6-expected-findings)
 7. [Related research](#7-related-research)
 8. [Open decisions for the group](#8-open-decisions-for-the-group)
+9. [Repository layout and workflow](#9-repository-layout-and-workflow)
 
 ---
 
@@ -35,6 +39,56 @@
 | **Efficient market** | The idea that past prices can't predict future returns, because any predictable pattern gets traded away. |
 | **Volatility clustering** | Big moves tend to follow big moves, and calm days follow calm days. The *direction* is random, but the *size* is not. |
 | **Mean reversion** | After a spike, a series tends to drift back to its normal level. |
+
+### Why does the S&P 500 stand for *return* and the VIX for *risk*?
+
+**Step 1: The S&P 500 is a price you can actually hold.**
+The S&P 500 is the combined price of a basket of 500 large US companies, about 80% of the US stock market's total value. Anyone can buy this whole basket through an index fund, and then their money moves exactly with the index:
+
+| | S&P 500 level | $10,000 in an S&P 500 index fund |
+|---|---|---|
+| Monday close | 6,000 | $10,000 |
+| Tuesday close | 6,060 | $10,100 |
+| **Daily change** | **+1%** | **+1%** |
+
+So the day's % change in the S&P 500 **is** the return earned by someone who owns "the market". That's why we compute returns from the S&P 500 closing price (see §4.1).
+
+**Step 2: In finance, "risk" means *how much the return swings*, not just "the chance of losing money".**
+Analogy: two routes to campus both take 30 minutes on average. Route A always takes 29–31 min; Route B takes anywhere from 10 to 50 min. Same average, but Route B is clearly riskier.
+
+| Idea | Commute | Stock market | Statistic |
+|---|---|---|---|
+| Typical outcome | 30 min on average | Average daily return | Mean → **return** |
+| How unpredictable | ±1 min vs. ±20 min | Size of the daily swings | Standard deviation (= volatility) → **risk** |
+
+This is the standard definition in finance. It comes from Markowitz (1952), the founding paper of portfolio theory (Nobel Prize 1990), and is also used in the time-series textbook by Cryer & Chan (2008, Ch. 12): the variance of returns is "often adopted as a measure of the risk of the asset".
+
+**Step 3: The VIX is the market's forecast of that swing size.**
+Future swings can't be observed directly. But traders buy *options* on the S&P 500, which work like insurance against big moves, and insurance gets more expensive when people expect a storm. Cboe takes these option prices and works backwards to one number: how much traders expect the S&P 500 to swing over the next 30 days. That number is the VIX.
+
+| VIX | Expected typical daily move of the S&P 500 | Market mood |
+|---|---|---|
+| 12 | about ±0.8% | Very calm |
+| 20 | about ±1.3% | Normal |
+| 40 | about ±2.5% | Crisis |
+
+Rule of thumb: expected daily move ≈ VIX ÷ √252 ≈ VIX ÷ 16.
+
+**Step 4: Putting it together.** Both series describe **the same thing, the S&P 500**. One describes where it goes on average; the other describes how wildly it moves.
+
+```mermaid
+flowchart LR
+    SPX["S&P 500<br/>(price of the market basket)"] --> R["Daily % change<br/>= investor's return"]
+    R --> AVG["Average of the returns<br/>= RETURN"]
+    R --> SW["Size of the swings<br/>= RISK (what actually happened)"]
+    OPT["Options on the S&P 500<br/>(insurance prices)"] --> VIX["VIX<br/>= RISK (what traders expect)"]
+    VIX -. "forecasts" .-> SW
+```
+
+**Honest limits of these stand-ins:**
+- The S&P 500 is a *proxy* for "the market": it covers large US companies only, and its price index leaves out dividends (about 0.005% per day, negligible for daily data).
+- The VIX is an *expectation*, not a measurement, and it usually sits a bit above the swings that actually happen, because insurance buyers pay a "fear premium".
+- Volatility counts up-swings and down-swings as equally risky. Other risk measures, such as Expected Shortfall, focus only on losses (Artzner et al., 1999).
 
 ---
 
@@ -76,14 +130,51 @@ This makes every guideline step meaningful: the VIX has real ARMA structure to i
 
 ## 2. Main research question
 
-> **Main RQ:** Is market risk (VIX) more predictable than market returns (S&P 500), and what kind of time-series structure explains the difference?
+> **Main RQ (case study):** In daily data from 2023–2026, is market risk (VIX) more predictable than market returns (S&P 500), and what kind of time-series structure explains the difference?
 
-| Sub-question | Guideline step | What we check |
+### 2.1 Sub-questions
+The main RQ is too broad to test directly, and the course guideline is a procedure of 8 steps. Each sub-question turns part of that procedure into a question with a checkable answer, so every step produces a finding.
+
+| | Sub-question | Expected finding (hypothesis) |
 |---|---|---|
-| **SQ1.** What transformation makes each series stationary? | 2–3 | S&P 500: log, then difference. VIX: log, then decide whether differencing is needed (borderline case, see §5). |
-| **SQ2.** Does the VIX have short memory (ACF dies out quickly, so ARMA fits) or long memory (ACF decays slowly)? | 4–5 | Shape of the ACF; Ljung-Box at small vs. large K. |
-| **SQ3.** Is a model that passes Ljung-Box really adequate? | 5b–5e | Ljung-Box on **squared** residuals (McLeod–Li test) to detect volatility clustering. |
-| **SQ4.** Do the two series produce different *kinds* of forecasts? | 7 | Flat forecast (S&P 500) vs. forecast that moves back toward a long-run level (VIX); comparison with a naive "tomorrow = today" forecast. |
+| **SQ1** | What transformation makes each series stationary? | S&P 500: log, then difference (= returns). VIX: log; whether to also difference is a borderline call. |
+| **SQ2** | What structure does each series have in its mean: none, short memory or long memory? | S&P 500 returns: almost none. log VIX: strong persistence, possibly long memory. |
+| **SQ3** | Is a model that passes Ljung-Box really adequate? | S&P 500 residuals pass Ljung-Box but fail on **squared** residuals (McLeod–Li): the swing size still has structure. |
+| **SQ4** | Do the two series produce different *kinds* of forecasts? | S&P 500: flat forecast. VIX: forecast that bends back toward its normal level. Both compared with a naive forecast. |
+| SQ5 *(optional bonus)* | Does the VIX overestimate the swings that actually happen? | VIX usually above Parkinson realized volatility (the "fear premium"). |
+
+### 2.2 How the sub-questions cover the course requirements
+● = main place the step is done, ○ = the step also feeds this SQ
+
+| Guideline step | SQ1 | SQ2 | SQ3 | SQ4 |
+|---|:-:|:-:|:-:|:-:|
+| 1. Background | *(glossary + intro; not an SQ)* | | | |
+| 2. Time plot, stationarity, need for transformation | ● | | | |
+| 3. Transform to stationary, with reasons | ● | ○ | | |
+| 4. Specify models from ACF / PACF | | ● | | |
+| 5a. Estimate by MLE | | ● | | |
+| 5b. Ljung-Box, several K | | ● | ● | |
+| 5c. Overfitting check | | ● | | |
+| 5d–e. Alternative models | | ● | ○ | |
+| 6. AIC selection | | ● | | ○ |
+| 7. Forecast 5 values vs. true values | | | | ● |
+| 8. New insight | ○ | ○ | ● | ● |
+
+| SQ | What we do | Output for the report |
+|---|---|---|
+| SQ1 | Time plots, Box-Cox λ, ADF + KPSS before/after transforming. For the VIX, keep both d = 0 and d = 1 if the tests disagree, and let SQ2 decide. | Time plots; stationarity table |
+| SQ2 | ACF → MA order, PACF → AR order; MLE; Ljung-Box at K = 5, 10, 20 (passing at small K but failing at large K = long memory); overfitting (+1 AR, +1 MA); alternatives; AIC. | ACF/PACF plots; candidate-model table |
+| SQ3 | McLeod–Li test on squared residuals. If it fails, name GARCH as the alternative for the variance (step 5d). This links the two series: predictable swing size in the S&P 500 is what makes the VIX predictable. | McLeod–Li p-values; ACF of squared residuals |
+| SQ4 | 5-step forecast with 95% intervals; is the truth inside the interval; RMSE/MAE vs. naive; rolling-origin check. | Forecast plots; forecast-vs-actual and error tables |
+
+```mermaid
+flowchart LR
+    SQ1["SQ1: stationary forms"] --> SQ2["SQ2: mean structure"]
+    SQ2 --> SQ3["SQ3: structure left in the variance"]
+    SQ2 --> SQ4["SQ4: forecast behaviour"]
+    SQ3 --> RQ["Main RQ: direction is unpredictable,<br/>size is partly predictable"]
+    SQ4 --> RQ
+```
 
 ---
 
@@ -92,7 +183,7 @@ This makes every guideline step meaningful: the VIX has real ARMA structure to i
 | In scope | Out of scope (and why) |
 |---|---|
 | Two series: **S&P 500** and **VIX** | DJI and NASDAQ: they move almost together with the S&P 500, so they would repeat its result without adding insight. They may get a one-paragraph robustness check at most. |
-| Univariate Box–Jenkins (ARIMA) modelling, as the course requires | Multivariate models (VAR), machine learning (LSTM etc.): beyond the course, and harder to interpret |
+| Univariate Box–Jenkins (ARIMA) modelling, as the course requires | Multivariate models (VAR), machine learning (LSTM, XGBoost etc.): beyond the course and harder to interpret. This is a statistical-modelling project, not ML (see §5.6). |
 | Diagnostic check for volatility clustering (McLeod–Li) | Full GARCH modelling: an **optional bonus** only (see §5.4) |
 | Daily data, 2023–2026 | Intraday (5-minute) data: not freely available, not needed |
 | Statistical forecasting accuracy | Trading strategies and profitability claims |
@@ -121,6 +212,8 @@ $$\hat\sigma^2_t = \frac{\left[\ln(H_t / L_t)\right]^2}{4\ln 2}$$
 > ⚠️ **Use the VIX Close, not the VIX High.** On 5 Aug 2024 the VIX printed a pre-market high of 65.73 but closed at 38.57. Pre-market VIX values can be distorted by thin option quotes (BIS, 2024).
 
 ### 4.2 Sources
+
+> **Our actual pipeline:** the data are loaded from the group's PostgreSQL database on the desktop and frozen into `data/snapshot/` (§9). TODO (data owner): record which original source below feeds that database, so the report can cite it.
 
 | Series | Source | Notes |
 |---|---|---|
@@ -228,14 +321,28 @@ Robustness check: refit the final models on 2021–2026 and on 2024–2026. Stab
 | GARCH(1,1) on S&P 500 returns | Models the volatility clustering that McLeod–Li detects | Bollerslev (1986) |
 | Implied vs. realized volatility | Compare the VIX with Parkinson volatility. The gap is the "variance risk premium". | Bollerslev, Tauchen & Zhou (2009) |
 
-### 5.5 Software
-| | R | Python |
+### 5.5 Software (Python, proposed; see §9)
+| Task | Package | Where in our code |
 |---|---|---|
-| Data | `quantmod` | `yfinance`, `pandas` |
-| ARIMA / ACF / Ljung-Box | `forecast`, `stats` | `statsmodels` |
-| ADF / KPSS | `tseries` | `statsmodels.tsa.stattools` |
-| McLeod–Li | `TSA::McLeod.Li.test` | `statsmodels` `acorr_ljungbox` on squared residuals |
-| GARCH (bonus) | `rugarch` | `arch` |
+| Data handling | `pandas` | `src/tsa/data.py` |
+| Box-Cox λ | `scipy.stats.boxcox` | `src/tsa/stationarity.py` |
+| ADF / KPSS | `statsmodels.tsa.stattools` | `src/tsa/stationarity.py` |
+| ARIMA by MLE | `statsmodels.tsa.arima.model.ARIMA` | `src/tsa/models.py` |
+| Ljung-Box / McLeod–Li | `statsmodels.stats.diagnostic.acorr_ljungbox` (on residuals / squared residuals) | `src/tsa/diagnostics.py` |
+| ACF / PACF plots | `statsmodels.graphics.tsaplots`, `matplotlib` | `src/tsa/plots.py` |
+| GARCH (bonus) | `arch` | not included yet |
+
+### 5.6 Is this machine learning?
+**No.** It is a classical statistical time-series case study. The two approaches share some tools (a train/test split, out-of-sample errors), but they differ in goal and evidence:
+
+| | This project (statistical modelling) | Machine learning |
+|---|---|---|
+| Main goal | Understand and **test** the structure of a series, then forecast | Maximize prediction accuracy |
+| Model | ARIMA: a few parameters, each with a meaning (e.g. φ = speed of mean reversion) | Flexible models with many parameters (trees, neural nets) |
+| How the model is chosen | ACF/PACF patterns + hypothesis tests + AIC | Search over settings on a validation set |
+| What counts as evidence | Stationarity tests, Ljung-Box, coefficient p-values, intervals | Mostly out-of-sample error |
+
+The hold-out and rolling-origin evaluation (§5.3) are the only ML-style elements, and they are standard in forecasting too.
 
 ---
 
@@ -266,7 +373,7 @@ Robustness check: refit the final models on 2021–2026 and on 2024–2026. Stab
 | "Forecasting and Analysis of CSI 300 and S&P 500 Based on ARMA and GARCH" (2023), [arXiv:2312.14162](https://arxiv.org/abs/2312.14162) | Example of the *typical* approach (ARMA → ARCH effect → GARCH) that we build beyond. |
 | Ahoniemi (2008), *Modeling and forecasting the VIX index* | Uses ARIMA(1,1,1) for the VIX, one of our candidate models. |
 
-**Classic background:** Box & Jenkins (time-series methodology) · Fama (1970), efficient markets · Engle (1982), ARCH · Bollerslev (1986), GARCH · Corsi (2009), HAR.
+**Classic background:** Markowitz (1952), "Portfolio Selection", *Journal of Finance* 7(1): mean = return, variance = risk · Cryer & Chan (2008), *Time Series Analysis with Applications in R*, Ch. 12 · Artzner, Delbaen, Eber & Heath (1999), "Coherent Measures of Risk", *Mathematical Finance* 9(3) · Box & Jenkins (time-series methodology) · Fama (1970), efficient markets · Engle (1982), ARCH · Bollerslev (1986), GARCH · Corsi (2009), HAR.
 
 ---
 
@@ -274,10 +381,81 @@ Robustness check: refit the final models on 2021–2026 and on 2024–2026. Stab
 
 | # | Decision | Proposal | Status |
 |---|---|---|---|
-| 1 | Which series | S&P 500 + VIX | 🔲 vote |
+| 1 | Which series | S&P 500 + VIX | ✅ agreed |
 | 2 | Include NASDAQ/DJI? | Only as a one-paragraph robustness check | 🔲 vote |
 | 3 | Window | 2023-01-03 → 2026-11-27 (n ≈ 980) | 🔲 vote |
 | 4 | Frequency | Daily | 🔲 vote |
-| 5 | Language | R or Python | 🔲 vote |
+| 5 | Language | Python (shared toolkit already written, §9) | 🔲 confirm |
 | 6 | Bonus extensions | Parkinson volatility + McLeod–Li (core); HAR/GARCH (if time allows) | 🔲 vote |
-| 7 | Data snapshot owner | One person downloads and freezes the CSV | 🔲 assign |
+| 7 | Data snapshot owner | Li Haohua (the desktop holds the PostgreSQL database) | 🔲 confirm |
+| 8 | Analysis owners | S&P 500: Li Haohua · VIX: teammate | ✅ agreed |
+| 9 | Framing | Case study (conclusions limited to this window and these series) | ✅ agreed |
+
+---
+
+## 9. Repository layout and workflow
+
+### 9.1 Layout
+```
+Time_Series_analysis/
+├── README.md               this proposal
+├── requirements.txt        Python packages
+├── .env.example            database settings template (copy to .env on the desktop; never commit .env)
+├── data/
+│   └── snapshot/           frozen CSVs + manifest.json (committed, so everyone uses identical data)
+├── src/tsa/                shared toolkit: both analyses import from here
+│   ├── config.py           window, hold-out size, Ljung-Box K, paths  <- change settings ONLY here
+│   ├── data.py             database loader (TODO), validation, alignment, hold-out split
+│   ├── transforms.py       log return, log level, Parkinson volatility
+│   ├── stationarity.py     Box-Cox, ADF, KPSS                          (steps 2-3)
+│   ├── models.py           ARIMA by MLE, candidate table, overfitting, AIC choice (steps 4-6)
+│   ├── diagnostics.py      Ljung-Box at several K, McLeod-Li           (step 5b)
+│   ├── forecast.py         5-step forecast, naive benchmark, rolling origin (step 7)
+│   └── plots.py            time plot, ACF/PACF, forecast plot
+├── analysis/
+│   └── sp500.py            S&P 500 analysis, steps 1-8  (owner: Li Haohua)
+│                           VIX analysis: added here by the VIX teammate
+├── reports/
+│   ├── figures/<series>/   generated figures
+│   └── tables/<series>/    generated tables (CSV)
+└── tests/test_smoke.py     checks of the toolkit on synthetic data
+```
+
+| Design choice | Reason |
+|---|---|
+| One shared toolkit, one analysis script per owner | The S&P 500 script is here; the VIX teammate adds their own script in `analysis/`. If both use `src/tsa`, both series get exactly the same tests and settings, so the comparison (SQ1–SQ4) is fair. Each owner edits only their own script, so there are no merge conflicts. |
+| Scripts with `# %%` cells instead of notebooks | They run cell by cell in VS Code like a notebook, but git diffs stay readable. |
+| Frozen data snapshot committed to git | Only the desktop can reach the database; everyone else analyses the same CSV. |
+| All settings in `config.py` | Changing the window or K once changes it for both series. |
+| `TODO` markers in the analysis scripts | Mark the places that need a human decision (candidate orders, final model choice, written reasons). |
+
+### 9.2 Workflow between the Mac and the desktop
+
+```mermaid
+flowchart LR
+    A["Mac: write code<br/>git push"] --> B["Desktop: git pull<br/>write load_from_database"]
+    B --> C["Desktop: freeze snapshot<br/>commit + push data/snapshot"]
+    C --> D["Everyone: git pull<br/>run the analysis scripts"]
+    D --> E["Commit figures/tables<br/>+ findings"]
+```
+
+### 9.3 Commands
+```bash
+# Once per machine
+python -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m pytest -q                  # toolkit checks on synthetic data
+
+# Desktop only, after writing tsa.data.load_from_database
+cp .env.example .env                 # then fill in the database settings
+PYTHONPATH=src python -m tsa.data freeze     # Windows PowerShell: $env:PYTHONPATH="src"; python -m tsa.data freeze
+git add data/snapshot && git commit -m "Freeze data snapshot" && git push
+
+# Everyone
+git pull
+python analysis/sp500.py             # S&P 500 (VIX: the teammate's own script)
+```
+
+### 9.4 Data contract (for whoever writes the database loader)
+`tsa.data.load_from_database(series)` must return **one row per trading day** with columns `date, open, high, low, close` (prices > 0) for `series` = `"sp500"` or `"vix"`. `tsa.data.validate` then checks for duplicate dates, missing closes, non-positive prices and rows with high < low, and stops with a readable error if any are found. The sample window is applied later by `load_aligned`, so the loader can return the full history.
