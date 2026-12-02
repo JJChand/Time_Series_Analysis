@@ -132,3 +132,66 @@ def test_arima_with_differencing_residuals_skip_startup():
     r = models.residuals(res)
     assert len(y) - 2 <= len(r) <= len(y) - 1
     assert abs(r.iloc[0]) < 10   # the first raw residual would be ~50 (the level)
+
+
+# --- influence checks (numpy/scipy only) --------------------------------------
+from tsa import influence
+
+
+def _noise_with_planted_pair(n=500, seed=5, lag=3):
+    rng = np.random.default_rng(seed)
+    x = pd.Series(rng.normal(size=n), index=pd.bdate_range("2023-01-03", periods=n))
+    x.iloc[200], x.iloc[200 + lag] = -12.0, 12.0     # one extreme pair, lag apart
+    return x
+
+
+def test_contributions_add_up_and_find_the_planted_pair():
+    x = _noise_with_planted_pair()
+    c = influence.contributions(x, 3)
+    z = x - x.mean()
+    rho = (z.iloc[3:].to_numpy() * z.iloc[:-3].to_numpy()).sum() / (z ** 2).sum()
+    assert c["contribution"].sum() == pytest.approx(rho)
+    assert c.loc[0, "date"] == x.index[203] and c.loc[0, "date_lagged"] == x.index[200]
+
+
+def test_leave_one_month_out_removes_the_planted_feature():
+    x = _noise_with_planted_pair()
+    loo = influence.leave_one_month_out(x, 3)
+    month = x.index[200].to_period("M")
+    assert abs(loo[month]) < 0.1 < abs(influence.contributions(x, 3)["contribution"].sum())
+
+
+def test_robust_band_is_wider_under_a_variance_burst():
+    rng = np.random.default_rng(6)
+    x = pd.Series(np.r_[rng.normal(size=400), 5 * rng.normal(size=100), rng.normal(size=400)])
+    t = influence.robust_acf(x, nlags=5)
+    assert (t["band_robust"] > t["band_usual"]).all()
+    assert influence.robust_portmanteau(x, lags=(5,))["p_value"].iloc[0] > 0.001
+
+
+def test_extreme_dates_and_pulse_dummies():
+    x = _noise_with_planted_pair()
+    ex = influence.extreme_dates(x, threshold=5)
+    assert set(ex.index) == {x.index[200], x.index[203]}
+    d = influence.pulse_dummies(x.index, ex.index)
+    assert d.shape == (len(x), 2) and d.to_numpy().sum() == 2
+
+
+def test_dm_test_detects_a_clearly_worse_forecast():
+    e = np.random.default_rng(7).normal(size=60)
+    out = influence.dm_test(e, 2 * e)
+    assert out["DM"] < 0 and out["p_value"] < 0.01
+
+
+# --- statsmodels-dependent additions --------------------------------------------
+def test_fit_arima_with_pulse_dummy_and_half_life():
+    pytest.importorskip("statsmodels")
+    from tsa import models
+
+    y = ar1(phi=0.9)
+    y.iloc[300] += 1.5
+    d = influence.pulse_dummies(y.index, [y.index[300]])
+    res = models.fit_arima(y, (1, 0, 0), exog=d)
+    assert f"pulse_{y.index[300].date()}" in res.params.index
+    assert models.half_life(models.fit_arima(ar1(phi=0.9), (1, 0, 0))) in (6.0, 7.0, 8.0)
+    assert np.isnan(models.half_life(models.fit_arima(y, (0, 1, 1))))

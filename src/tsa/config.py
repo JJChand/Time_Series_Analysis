@@ -26,6 +26,16 @@ SP500_EXPECTED_SESSIONS = 980
 SP500_HOLDOUT_DATES = ("2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-27")
 SP500_ROBUSTNESS_WINDOWS = ("2021-01-01", "2024-01-01")
 SP500_ROBUSTNESS_SUPPLEMENT = "sp500_2021_2022"
+SP500_FEATURE_LAG = 3          # the ACF/PACF lag that motivated MA(3) in step 4
+
+# The VIX uses the SAME trading days, hold-out and robustness windows by design.
+VIX_EXPECTED_SESSIONS = SP500_EXPECTED_SESSIONS
+VIX_HOLDOUT_DATES = SP500_HOLDOUT_DATES
+VIX_ROBUSTNESS_WINDOWS = SP500_ROBUSTNESS_WINDOWS
+VIX_ROBUSTNESS_SUPPLEMENT = "vix_2021_2022"   # optional; skipped if absent
+
+# --- Influence checks (src/tsa/influence.py) ---------------------------------
+OUTLIER_ROBUST_Z = 5.0         # |robust z| above this = extreme day (gets a pulse dummy)
 
 # --- Series names ------------------------------------------------------------
 SERIES = ("sp500", "vix")

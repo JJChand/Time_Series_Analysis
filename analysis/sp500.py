@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from statsmodels.tsa.stattools import acf, pacf
 
-from tsa import config, data, diagnostics, forecast, models, plots, stationarity, transforms
+from tsa import config, data, diagnostics, forecast, influence, models, plots, stationarity, transforms
 
 SERIES = "sp500"
 FIG = config.FIG_DIR / SERIES
@@ -162,4 +162,87 @@ rv = transforms.parkinson_vol_annualized(df["high"], df["low"])
 plots.time_plot(rv, "S&P 500 Parkinson volatility (annualized)", "%", path=FIG / "09_parkinson_vol.png")
 rv.to_frame().to_csv(TAB / "09_parkinson_vol.csv")
 rv.describe().rename("annualized_pct").to_csv(TAB / "09_parkinson_summary.csv")
+
+# %% Influence check: is the lag-3 feature behind the selected model real?
+# Four tests, decided in advance (README 5.3). The feature counts as real only
+# if it survives ALL of them:
+#   T1 no single episode builds it        T2 significant with variance-robust errors
+#   T3 survives pulse dummies for extreme days   T4 improves out-of-sample forecasts
+K = config.SP500_FEATURE_LAG
+band_usual = 1.96 / len(y_train) ** 0.5
+
+# T1: which pairs of days build rho_K, and does it survive without each month?
+contrib = influence.contributions(y_train, K)
+contrib.head(10).to_csv(TAB / "10a_top_contributions.csv", index=False)
+loo = influence.leave_one_month_out(y_train, K)
+loo.to_csv(TAB / "10a_leave_one_month_out.csv")
+rho_K = float(contrib["contribution"].sum())
+worst_month = (loo - rho_K).abs().idxmax()
+plots.month_influence_plot(loo, rho_K, band_usual,
+                           f"S&P 500: lag-{K} autocorrelation with each month removed",
+                           path=FIG / "10a_leave_one_month_out.png")
+
+# T2: usual vs variance-robust significance (single lags and joint test)
+racf = influence.robust_acf(y_train)
+racf.to_csv(TAB / "10b_robust_acf.csv")
+plots.robust_acf_plot(racf, "S&P 500 log return: ACF with usual and robust bands",
+                      path=FIG / "10b_robust_acf.png")
+joint = pd.concat({
+    "Ljung_Box_usual": diagnostics.ljung_box(y_train)["p_value"],
+    "portmanteau_robust": influence.robust_portmanteau(y_train)["p_value"],
+}, axis=1)
+joint.to_csv(TAB / "10b_joint_tests_returns.csv")
+
+# T3: refit with one pulse dummy per extreme day (|robust z| > threshold)
+extremes = influence.extreme_dates(y_train)
+extremes.to_csv(TAB / "10c_extreme_days.csv")
+dummies = influence.pulse_dummies(y_train.index, extremes.index)
+feature = next(n for n in (f"ma.L{K}", f"ar.L{K}") if n in res.params.index)
+refits = []
+for label, exog in [("no dummies", None), (f"{dummies.shape[1]} pulse dummies", dummies)]:
+    fit_model = models.fit_arima(y_train, order, exog=exog)
+    fit_mean = models.fit_arima(y_train, (0, 0, 0), exog=exog)
+    refits.append({
+        "specification": label, "parameter": feature,
+        "coef": fit_model.params[feature], "p_value": fit_model.pvalues[feature],
+        "converged": models.has_converged(fit_model),
+        "delta_AIC_vs_constant_mean": fit_model.aic - fit_mean.aic,   # < 0 favours the model
+        "delta_BIC_vs_constant_mean": fit_model.bic - fit_mean.bic,
+    })
+refits = pd.DataFrame(refits).set_index("specification")
+refits.to_csv(TAB / "10c_pulse_dummy_refit.csv")
+
+# T4: rolling-origin forecasts, selected order vs constant mean and vs zero (Diebold-Mariano)
+model_errors = rolling_errors["final_order_retrospective" if "final_order_retrospective" in rolling_errors
+                              else "fixed_at_first_origin"]
+mean_errors, mean_summary = forecast.rolling_origin(y_train, (0, 0, 0), naive_method=NAIVE)
+mean_summary.to_csv(TAB / "10d_rolling_constant_mean.csv")
+dm = pd.concat({
+    "vs constant mean": influence.dm_by_horizon(model_errors, mean_errors),
+    "vs zero return": influence.dm_by_horizon(model_errors, model_errors, bench_col="naive_error"),
+}, names=["comparison"])
+dm.to_csv(TAB / "10d_diebold_mariano.csv")
+
+# Verdict table: one row per test, "supports" = evidence FOR a real feature
+dm_h1 = dm.loc[("vs constant mean", 1)]
+with_dummies = refits.iloc[1]
+verdict = pd.DataFrame([
+    {"test": "T1 influence", "statistic": f"rho_{K} = {rho_K:.3f}; without {worst_month}: {loo[worst_month]:.3f}",
+     "supports_feature": bool(abs(loo[worst_month]) > band_usual)},
+    {"test": "T2 robust lag test", "statistic": f"robust p at lag {K} = {racf.loc[K, 'p_robust']:.3f}",
+     "supports_feature": bool(racf.loc[K, "p_robust"] < config.ALPHA)},
+    {"test": "T2 robust joint test", "statistic": f"min robust p (K=5,10,20) = {joint['portmanteau_robust'].min():.3f}",
+     "supports_feature": bool(joint["portmanteau_robust"].min() < config.ALPHA)},
+    {"test": "T3 pulse dummies", "statistic": f"{feature} p = {with_dummies['p_value']:.3f}; "
+                                              f"dAIC vs mean = {with_dummies['delta_AIC_vs_constant_mean']:+.2f}",
+     "supports_feature": bool(with_dummies["p_value"] < config.ALPHA
+                              and with_dummies["delta_AIC_vs_constant_mean"] < 0)},
+    {"test": "T4 out-of-sample (h=1)", "statistic": f"DM = {dm_h1['DM']:.2f}, p = {dm_h1['p_value']:.3f}",
+     "supports_feature": bool(dm_h1["DM"] < 0 and dm_h1["p_value"] < config.ALPHA)},
+]).set_index("test")
+verdict.to_csv(TAB / "10_verdict.csv")
+print(verdict.to_string())
+print("Lag-%d feature is %s." % (K, "supported by every test" if verdict["supports_feature"].all()
+                                 else "NOT robust: treat returns as white noise with drift"))
+
 plt.close("all")

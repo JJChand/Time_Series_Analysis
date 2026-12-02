@@ -314,6 +314,17 @@ The required 5-day hold-out gives just **one** forecast path, which is anecdotal
 
 Robustness check: refit the final models on 2021–2026 and on 2024–2026. Stable orders and coefficients support our conclusion; unstable ones are themselves a finding for step 8.
 
+**Influence check (`src/tsa/influence.py`, run by both scripts).** Standard ACF bands and Ljung-Box assume a constant variance, which McLeod–Li rejects for both series. So any feature behind a selected model must also pass four tests, stated in advance:
+
+| Test | Question | Tool | Feature counts as real if… |
+|---|---|---|---|
+| T1 Influence | Does one episode build the autocorrelation? | Per-pair contributions; lag-k ACF with each month removed | It stays outside the usual band without every single month |
+| T2 Robust significance | Is it significant once variance changes are allowed for? | ACF with heteroskedasticity-robust standard errors; robust portmanteau | Robust p < 0.05 |
+| T3 Extreme days | Does it survive neutralising extreme days? | Refit with pulse dummies for days with \|robust z\| > 5 | Coefficient still significant and AIC still beats the constant mean |
+| T4 Out of sample | Does it improve forecasts? | Diebold–Mariano test on the 60 rolling-origin errors | Significantly lower squared error |
+
+For the VIX, T2–T4 check the persistence estimate and residual adequacy instead of a single lag (T1 is specific to the S&P 500's lag-3 feature).
+
 ### 5.4 Optional bonus (beyond the syllabus)
 | Extension | Idea | Reference |
 |---|---|---|
@@ -388,7 +399,7 @@ The hold-out and rolling-origin evaluation (§5.3) are the only ML-style element
 | 5 | Language | Python (shared toolkit already written, §9) | 🔲 confirm |
 | 6 | Bonus extensions | Parkinson volatility + McLeod–Li (core); HAR/GARCH (if time allows) | 🔲 vote |
 | 7 | Data snapshot owner | Li Haohua (the desktop holds the PostgreSQL database) | 🔲 confirm |
-| 8 | Analysis owners | S&P 500: Li Haohua · VIX: teammate | ✅ agreed |
+| 8 | Analysis scripts | `sp500.py` and `vix.py` (same pipeline); teammate's VIX notebook kept as a cross-check | 🔲 confirm |
 | 9 | Framing | Case study (conclusions limited to this window and these series) | ✅ agreed |
 
 ---
@@ -412,10 +423,12 @@ Time_Series_analysis/
 │   ├── models.py           ARIMA by MLE, candidate table, overfitting, AIC choice (steps 4-6)
 │   ├── diagnostics.py      Ljung-Box at several K, McLeod-Li           (step 5b)
 │   ├── forecast.py         5-step forecast, naive benchmark, rolling origin (step 7)
-│   └── plots.py            time plot, ACF/PACF, forecast plot
+│   ├── influence.py        influence check: contributions, robust ACF, pulse dummies, Diebold-Mariano (§5.3)
+│   └── plots.py            time plot, ACF/PACF, forecast and influence plots
 ├── analysis/
-│   └── sp500.py            S&P 500 analysis, steps 1-8  (owner: Li Haohua)
-│                           VIX analysis: added here by the VIX teammate
+│   ├── sp500.py            S&P 500 analysis (log returns), steps 1-8 + influence check
+│   ├── vix.py              VIX analysis (log level), same steps and checks as sp500.py
+│   └── VIX_kelvin.ipynb    earlier independent VIX notebook, kept as a cross-check
 ├── reports/
 │   ├── sp500.md            S&P 500 findings (English / 中文)
 │   ├── figures/<series>/   generated figures
@@ -425,7 +438,8 @@ Time_Series_analysis/
 
 | Design choice | Reason |
 |---|---|
-| One shared toolkit, one analysis script per owner | The S&P 500 script is here; the VIX teammate adds their own script in `analysis/`. If both use `src/tsa`, both series get exactly the same tests and settings, so the comparison (SQ1–SQ4) is fair. Each owner edits only their own script, so there are no merge conflicts. |
+| One shared toolkit, one script per series | `sp500.py` and `vix.py` follow the same steps and call the same `src/tsa` functions, so both series get identical tests, hold-out, benchmarks and influence checks. That keeps the comparison (SQ1–SQ4) fair. |
+| One hold-out split, on the modelled series | Both scripts check that the hold-out is exactly 20, 23, 24, 25 and 27 Nov 2026, and `vix.py` checks that its trading days equal the S&P 500's. |
 | Scripts with `# %%` cells instead of notebooks | They run cell by cell in VS Code like a notebook, but git diffs stay readable. |
 | Frozen data snapshot committed to git | Only the desktop can reach the database; everyone else analyses the same CSV. |
 | All settings in `config.py` | Changing the window or K once changes it for both series. |
@@ -434,9 +448,9 @@ Time_Series_analysis/
 
 ```mermaid
 flowchart LR
-    B["Desktop PostgreSQL"] --> C["Freeze S&P 500 snapshot<br/>with source manifest"]
-    C --> D["Run analysis/sp500.py offline"]
-    D --> E["S&P 500 report<br/>figures and tables"]
+    B["Desktop PostgreSQL"] --> C["Freeze S&P 500 and VIX snapshots<br/>with source manifest"]
+    C --> D["Run analysis/sp500.py<br/>and analysis/vix.py offline"]
+    D --> E["Reports, figures and tables"]
 ```
 
 ### 9.3 Commands
@@ -450,11 +464,12 @@ python -m pytest -q                  # toolkit checks on synthetic data
 # Desktop only, when refreshing the database extract
 python -m pip install "psycopg[binary]>=3.1" "python-dotenv>=1"
 # Configure .env using .env.example
-PYTHONPATH=src python -m tsa.data freeze sp500
-# Windows PowerShell: $env:PYTHONPATH="src"; python -m tsa.data freeze sp500
+PYTHONPATH=src python -m tsa.data freeze vix      # or: freeze sp500 / freeze (both)
+# Windows PowerShell: $env:PYTHONPATH="src"; python -m tsa.data freeze vix
 
-# Everyone using the frozen snapshot
+# Everyone using the frozen snapshots
 python analysis/sp500.py
+python analysis/vix.py
 ```
 
 ### 9.4 Data contract

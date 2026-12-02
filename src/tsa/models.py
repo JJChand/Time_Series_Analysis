@@ -19,24 +19,58 @@ def _as_plain_series(y: pd.Series) -> pd.Series:
     return pd.Series(np.asarray(y, dtype=float), name=getattr(y, "name", None))
 
 
-def fit_arima(y: pd.Series, order: Order):
+def fit_arima(y: pd.Series, order: Order, exog: pd.DataFrame | None = None):
     """Fit ARIMA(p,d,q) by (exact Gaussian) maximum likelihood.
 
     A constant (mean) is included when d = 0; for d >= 1 it is left out
     (a constant there would mean a deterministic drift).
+    `exog` (optional) adds regressors, e.g. influence.pulse_dummies; it must
+    have one row per observation of y, on a plain 0..n-1 index.
     """
     from statsmodels.tsa.arima.model import ARIMA
 
     trend = "c" if order[1] == 0 else "n"
+    if exog is not None:
+        exog = pd.DataFrame(exog).reset_index(drop=True)
+        if len(exog) != len(y):
+            raise ValueError("exog must have one row per observation of y")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # convergence chatter; check res.mle_retvals if worried
-        return ARIMA(_as_plain_series(y), order=order, trend=trend).fit()
+        return ARIMA(_as_plain_series(y), exog=exog, order=order, trend=trend).fit()
 
 
 def residuals(res) -> pd.Series:
     """Residuals without the start-up values that differencing makes meaningless."""
     burn = max(int(getattr(res, "loglikelihood_burn", 0)), int(getattr(res.model, "k_diff", 0)))
     return pd.Series(res.resid).iloc[burn:]
+
+
+def residuals_dated(res, index: pd.Index) -> pd.Series:
+    """residuals(res) with the dates of the fitted series put back."""
+    r = residuals(res)
+    return pd.Series(r.to_numpy(), index=pd.Index(index)[r.index], name="residual")
+
+
+def psi_weights(res, steps: int = 250) -> np.ndarray:
+    """Impulse response (psi weights) of the fitted ARMA part: how much of a
+    one-unit shock is left after h days, h = 0..steps. Ignores differencing."""
+    from statsmodels.tsa.arima_process import arma2ma
+
+    ar = np.r_[1.0, -np.asarray(res.arparams, dtype=float)]
+    ma = np.r_[1.0, np.asarray(res.maparams, dtype=float)]
+    return arma2ma(ar, ma, lags=steps + 1)
+
+
+def half_life(res, steps: int = 250) -> float:
+    """First day h at which less than half of a shock remains (|psi_h| <= 0.5).
+
+    Only meaningful for d = 0 (stationary) models. NaN if not reached in `steps`.
+    """
+    if int(getattr(res.model, "k_diff", 0)) != 0:
+        return float("nan")
+    psi = np.abs(psi_weights(res, steps))
+    hit = np.flatnonzero(psi[1:] <= 0.5)
+    return float(hit[0] + 1) if hit.size else float("nan")
 
 
 def has_converged(res) -> bool:
