@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from . import config
-from .models import Order, fit_arima
+from .models import Order, fit_arima, has_converged
 
 
 def model_forecast(res, steps: int = config.HOLDOUT, alpha: float = config.ALPHA) -> pd.DataFrame:
@@ -64,6 +64,15 @@ def accuracy(table: pd.DataFrame) -> pd.Series:
     })
 
 
+def rolling_training_sizes(n: int, n_origins: int = config.ROLLING_ORIGINS,
+                           max_h: int = config.MAX_HORIZON) -> range:
+    last_end = n - max_h
+    first_end = last_end - n_origins + 1
+    if first_end < 50 or n_origins < 1 or max_h < 1:
+        raise ValueError("invalid rolling-origin settings or insufficient training data")
+    return range(first_end, last_end + 1)
+
+
 def rolling_origin(
     y_train: pd.Series,
     order: Order,
@@ -76,26 +85,29 @@ def rolling_origin(
     Uses ONLY the training data, so the final 5-value hold-out stays untouched.
     The model order is fixed; parameters are re-estimated at every origin.
 
-    Returns (errors in long format, RMSE by horizon for model vs naive).
+    Returns (errors in long format, accuracy by horizon for model vs naive).
     """
     y = pd.Series(np.asarray(y_train, dtype=float))
-    T = len(y)
-    first_end = T - max_h - n_origins + 1
-    if first_end < 50:
-        raise ValueError("not enough training data for this many origins")
-
     rows = []
-    for end in range(first_end, T - max_h + 1):
-        train, future = y.iloc[:end], y.iloc[end:end + max_h].to_numpy()
-        fc = model_forecast(fit_arima(train, order), steps=max_h)["forecast"].to_numpy()
-        nv = naive_forecast(train, max_h, naive_method)
-        for h in range(max_h):
-            rows.append({"origin": end, "h": h + 1, "model_error": future[h] - fc[h], "naive_error": future[h] - nv[h]})
+    for end in rolling_training_sizes(len(y), n_origins, max_h):
+        train, future = y.iloc[:end], y_train.iloc[end:end + max_h]
+        fit = fit_arima(train, order)
+        if not has_converged(fit):
+            raise RuntimeError(f"ARIMA{order} did not converge at rolling origin {train.size}")
+        table = holdout_table(model_forecast(fit, steps=max_h), future,
+                              naive_forecast(train, max_h, naive_method))
+        table.insert(0, "origin_date", y_train.index[end - 1])
+        table.insert(0, "origin", end)
+        rows.append(table.reset_index())
 
-    errors = pd.DataFrame(rows)
+    errors = pd.concat(rows, ignore_index=True)
     summary = errors.groupby("h").agg(
+        origins=("origin", "size"),
         RMSE_model=("model_error", lambda e: float(np.sqrt((e ** 2).mean()))),
         RMSE_naive=("naive_error", lambda e: float(np.sqrt((e ** 2).mean()))),
+        MAE_model=("model_error", lambda e: float(e.abs().mean())),
+        MAE_naive=("naive_error", lambda e: float(e.abs().mean())),
+        interval_coverage=("inside_interval", "mean"),
     )
     summary["model_beats_naive"] = summary["RMSE_model"] < summary["RMSE_naive"]
     return errors, summary

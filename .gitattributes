@@ -1,0 +1,2 @@
+data/snapshot/*.csv text eol=lf
+data/snapshot/*.json text eol=lf

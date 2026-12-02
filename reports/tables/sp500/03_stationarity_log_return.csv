@@ -1,0 +1,2 @@
+series,n,ADF_stat,ADF_p,KPSS_stat,KPSS_p,KPSS_p_is_bound,verdict
+log return,970,-17.153771017283397,6.914412483255108e-30,0.11097156834713391,0.1,True,stationary (both tests agree)

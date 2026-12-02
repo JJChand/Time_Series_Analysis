@@ -39,6 +39,10 @@ def residuals(res) -> pd.Series:
     return pd.Series(res.resid).iloc[burn:]
 
 
+def has_converged(res) -> bool:
+    return bool((res.mle_retvals or {}).get("converged", True))
+
+
 def coef_table(res) -> pd.DataFrame:
     """Estimates, standard errors and p-values (for the report)."""
     return pd.DataFrame({"coef": res.params, "std_err": res.bse, "z": res.tvalues, "p_value": res.pvalues})
@@ -60,7 +64,7 @@ def compare_models(y: pd.Series, orders: list[Order], lags=config.LJUNG_BOX_LAGS
             row.update({
                 "AIC": res.aic, "BIC": res.bic, "loglik": res.llf,
                 "max_coef_p": float(res.pvalues[arma].max()) if arma else np.nan,
-                "converged": bool((res.mle_retvals or {}).get("converged", True)),
+                "converged": has_converged(res),
             })
             row.update(adequacy_row(residuals(res), p, q, lags))
         except Exception as exc:  # keep going; report the failure
@@ -78,8 +82,11 @@ def is_adequate(row: pd.Series, alpha: float = config.ALPHA, lags=config.LJUNG_B
 
 
 def select_by_aic(table: pd.DataFrame, alpha: float = config.ALPHA) -> str | None:
-    """Guideline 6: among ADEQUATE models (Ljung-Box), return the one with lowest AIC."""
-    ok = table[table.apply(is_adequate, axis=1, alpha=alpha)]
+    """Return the lowest AIC among converged fits with adequate mean residuals."""
+    if "AIC" not in table:
+        return None
+    ok = table[table["converged"].eq(True) & np.isfinite(table["AIC"])
+               & table.apply(is_adequate, axis=1, alpha=alpha)]
     return None if ok.empty else ok["AIC"].idxmin()
 
 
@@ -99,13 +106,15 @@ def overfit_check(y: pd.Series, order: Order, alpha: float = config.ALPHA) -> pd
         res = fit_arima(y, bigger)
         coef = res.params.get(new_param, np.nan)
         pval = res.pvalues.get(new_param, np.nan)
+        converged = has_converged(res)
         rows.append({
             "check": label,
             "bigger_model": f"ARIMA{bigger}",
             "new_param": new_param,
             "new_coef": coef,
             "new_coef_p": pval,
+            "converged": converged,
             "delta_AIC": res.aic - base.aic,   # negative = bigger model fits better
-            "supports_original": bool(pval > alpha and res.aic >= base.aic),
+            "supports_original": bool(converged and pval > alpha and res.aic >= base.aic),
         })
     return pd.DataFrame(rows).set_index("check")

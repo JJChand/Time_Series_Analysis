@@ -5,5 +5,4 @@ statsmodels>=0.14
 matplotlib>=3.8
 pytest>=8
 
-# Database driver: only needed on the desktop once tsa.data.load_from_database is written
-# psycopg[binary]>=3.1
+# Desktop snapshot refresh also requires psycopg[binary]>=3.1 and python-dotenv>=1.

@@ -1,48 +1,63 @@
-"""Data loading.
-
-Workflow (README section 9):
-1. On the desktop (the only machine that can reach PostgreSQL), run
-       PYTHONPATH=src python -m tsa.data freeze
-   This calls `load_from_database` for both series, validates the result and
-   writes data/snapshot/<series>.csv plus data/snapshot/manifest.json.
-2. Commit and push the snapshot. Everyone else only ever reads the snapshot via
-   `load_snapshot` / `load_aligned`, so the whole team uses identical data.
-
-Data contract: one row per trading day, columns DATA_COLUMNS, prices > 0.
-"""
+"""Read desktop PostgreSQL data and share validated daily OHLC snapshots."""
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
-import sys
+import os
 from datetime import datetime, timezone
 
+import numpy as np
 import pandas as pd
 
 from . import config
 
 DATA_COLUMNS = ["date", "open", "high", "low", "close"]
+DATABASE_SERIES = {
+    "sp500": ("SNP", "^GSPC", "yahoo_sp500_daily"),
+    "vix": ("CBOE", "VIX", "cboe_vix_daily"),
+}
 
 
 # -----------------------------------------------------------------------------
-# 1. Database loader  --  TODO (data owner): fill in on the desktop
+# 1. Database loader (see AGENTS.md)
 # -----------------------------------------------------------------------------
 def load_from_database(series: str) -> pd.DataFrame:
-    """Return daily OHLC data for `series` ("sp500" or "vix") from PostgreSQL.
+    """Read all available sessions for the configured active index and feed."""
+    if series not in DATABASE_SERIES:
+        raise ValueError(f"Unknown database series {series!r}. Choose from {tuple(DATABASE_SERIES)}.")
 
-    TODO(data owner):
-      * Connect using the PG* variables in .env (see .env.example).
-        libpq-based drivers such as psycopg read PGHOST/PGUSER/... automatically.
-      * Query the table that holds `series`.
-      * Return a DataFrame with exactly DATA_COLUMNS
-        (date as a date/datetime, prices as floats), one row per trading day.
-      * Do not filter the sample window here; `load_aligned` does that.
-    """
-    raise NotImplementedError(
-        "Database loader not written yet. Fill in tsa.data.load_from_database "
-        "on the desktop, then run: PYTHONPATH=src python -m tsa.data freeze"
-    )
+    try:
+        import psycopg
+        from dotenv import dotenv_values
+    except ImportError as exc:
+        raise RuntimeError(
+            'Install the desktop dependencies with '
+            'python -m pip install "psycopg[binary]>=3.1" "python-dotenv>=1"'
+        ) from exc
+
+    settings = dotenv_values(config.REPO_ROOT / ".env", interpolate=False)
+    # Explicit process PG* variables override the repo's connection defaults.
+    connection = {
+        arg: settings[env] for arg, env in {
+            "host": "PGHOST", "port": "PGPORT", "dbname": "PGDATABASE",
+            "user": "PGUSER", "password": "PGPASSWORD",
+        }.items() if env not in os.environ and settings.get(env)
+    }
+    with psycopg.connect(connect_timeout=5, **connection) as conn:
+        conn.read_only = True
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                SELECT b.session_date, b.open_price, b.high_price, b.low_price, b.close_price
+                FROM market.daily_bars AS b
+                JOIN market.instruments AS i USING (instrument_id)
+                WHERE i.venue = %s AND i.symbol = %s AND b.source_code = %s
+                  AND i.instrument_type = 'index' AND i.delisted_on IS NULL
+                ORDER BY b.session_date
+            """, DATABASE_SERIES[series])
+            raw = pd.DataFrame(cursor.fetchall(), columns=DATA_COLUMNS)
+    return validate(raw, series).reset_index()
 
 
 # -----------------------------------------------------------------------------
@@ -56,21 +71,31 @@ def validate(df: pd.DataFrame, series: str) -> pd.DataFrame:
     missing = [c for c in DATA_COLUMNS if c not in df.columns]
     if missing:
         raise ValueError(f"{series}: missing columns {missing}")
+    if df.empty:
+        raise ValueError(f"{series}: no daily OHLC rows")
 
     out = df[DATA_COLUMNS].copy()
-    out["date"] = pd.to_datetime(out["date"]).dt.tz_localize(None).dt.normalize()
+    out["date"] = pd.to_datetime(out["date"], errors="coerce").dt.tz_localize(None).dt.normalize()
     out = out.sort_values("date")
 
     problems = []
+    if out["date"].isna().any():
+        problems.append(f"{out['date'].isna().sum()} missing or invalid session dates")
     if out["date"].duplicated().any():
         problems.append(f"{out['date'].duplicated().sum()} duplicate dates")
     if out["close"].isna().any():
         problems.append(f"{out['close'].isna().sum()} missing closes")
-    prices = out[["open", "high", "low", "close"]]
+    price_columns = DATA_COLUMNS[1:]
+    prices = out[price_columns].apply(pd.to_numeric, errors="coerce").astype(float)
+    out[price_columns] = prices
+    if not np.isfinite(prices.to_numpy()).all():
+        problems.append("missing, invalid or non-finite OHLC prices")
     if (prices <= 0).any().any():
         problems.append("non-positive prices (logs would fail)")
     if (out["high"] < out["low"]).any():
         problems.append(f"{(out['high'] < out['low']).sum()} rows with high < low")
+    if any((out[c] < out["low"]).any() or (out[c] > out["high"]).any() for c in ("open", "close")):
+        problems.append("open or close outside the daily range")
     if problems:
         raise ValueError(f"{series}: " + "; ".join(problems))
 
@@ -89,7 +114,9 @@ def freeze_snapshot(series: str, df: pd.DataFrame) -> dict:
     clean = validate(df, series)
     config.SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
     path = snapshot_path(series)
-    clean.to_csv(path, date_format="%Y-%m-%d")
+    staged = path.with_suffix(".csv.tmp")
+    clean.to_csv(staged, date_format="%Y-%m-%d", lineterminator="\n")
+    staged.replace(path)
     return {
         "file": path.name,
         "rows": int(len(clean)),
@@ -103,9 +130,11 @@ def load_snapshot(series: str) -> pd.DataFrame:
     """Read data/snapshot/<series>.csv as a validated, date-indexed DataFrame."""
     path = snapshot_path(series)
     if not path.exists():
+        if series not in DATABASE_SERIES:
+            raise FileNotFoundError(f"{path} not found. Retrieve the supplemental snapshot from the repository.")
         raise FileNotFoundError(
             f"{path} not found. The snapshot is created on the desktop with "
-            "`PYTHONPATH=src python -m tsa.data freeze`, then committed; run `git pull`."
+            f"`PYTHONPATH=src python -m tsa.data freeze {series}` or pulled from the repository."
         )
     return validate(pd.read_csv(path), series)
 
@@ -138,21 +167,44 @@ def split_holdout(y: pd.Series, h: int = config.HOLDOUT) -> tuple[pd.Series, pd.
 # -----------------------------------------------------------------------------
 # CLI:  PYTHONPATH=src python -m tsa.data freeze
 # -----------------------------------------------------------------------------
-def _freeze_all() -> None:
-    manifest = {
-        "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "source": "PostgreSQL on the desktop (see tsa.data.load_from_database)",
-        "series": {},
-    }
-    for s in config.SERIES:
-        manifest["series"][s] = freeze_snapshot(s, load_from_database(s))
-        print(f"froze {s}: {manifest['series'][s]}")
-    (config.SNAPSHOT_DIR / "manifest.json").write_text(json.dumps(manifest, indent=2))
-    print("Done. Now: git add data/snapshot && git commit -m 'Freeze data snapshot' && git push")
+def _freeze_series(series: list[str]) -> None:
+    frames = {name: load_from_database(name) for name in series}
+    config.SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    lock = config.SNAPSHOT_DIR / ".freeze.lock"
+    try:
+        lock.mkdir()
+    except FileExistsError as exc:
+        raise RuntimeError(f"Snapshot freeze is locked by {lock}") from exc
+    try:
+        _write_database_snapshots(frames)
+    finally:
+        lock.rmdir()
+
+
+def _write_database_snapshots(frames: dict[str, pd.DataFrame]) -> None:
+    path = config.SNAPSHOT_DIR / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"series": {}}
+    created = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for name, frame in frames.items():
+        venue, symbol, source_code = DATABASE_SERIES[name]
+        record = freeze_snapshot(name, frame)
+        record.update({
+            "created_utc": created, "table": "market.daily_bars",
+            "venue": venue, "symbol": symbol, "source_code": source_code,
+        })
+        manifest["series"][name] = record
+        print(f"Froze {name}: {record['rows']} rows ({record['first_date']} to {record['last_date']})")
+    staged = path.with_suffix(".json.tmp")
+    staged.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    staged.replace(path)
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["freeze"]:
-        _freeze_all()
-    else:
-        print("usage: PYTHONPATH=src python -m tsa.data freeze")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["freeze"])
+    parser.add_argument("series", nargs="*", metavar="SERIES", help="sp500 or vix (default: both)")
+    args = parser.parse_args()
+    invalid = set(args.series) - DATABASE_SERIES.keys()
+    if invalid:
+        parser.error(f"unknown series: {', '.join(sorted(invalid))}")
+    _freeze_series(args.series or list(config.SERIES))

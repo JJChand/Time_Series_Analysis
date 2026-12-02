@@ -2,6 +2,7 @@
 
 > **Status: direction agreed (S&P 500 + VIX); details still in DRAFT.**
 > Items marked 🔲 in [Open decisions](#8-open-decisions-for-the-group) still need a group vote.
+> The standalone S&P 500 results are in the [English / 中文 report](reports/sp500.md). The [English / 中文 database guide](AGENTS.md) records the desktop schema and exact series keys.
 
 **Working title:** *Is market risk more predictable than market returns? A Box–Jenkins case study of the S&P 500 and the VIX*
 
@@ -213,7 +214,7 @@ $$\hat\sigma^2_t = \frac{\left[\ln(H_t / L_t)\right]^2}{4\ln 2}$$
 
 ### 4.2 Sources
 
-> **Our actual pipeline:** the data are loaded from the group's PostgreSQL database on the desktop and frozen into `data/snapshot/` (§9). TODO (data owner): record which original source below feeds that database, so the report can cite it.
+> **Our actual pipeline:** the desktop PostgreSQL database `mystock` stores S&P 500 OHLC from Yahoo Finance (`yahoo_sp500_daily`) and VIX OHLC from Cboe (`cboe_vix_daily`). The analysis reads the frozen S&P 500 CSV in `data/snapshot/` (§9). See [AGENTS.md](AGENTS.md) for schema, keys and coverage.
 
 | Series | Source | Notes |
 |---|---|---|
@@ -267,10 +268,9 @@ Why 2023 onward works well:
 > Note: 26 Nov 2026 is Thanksgiving (market closed), and 27 Nov is a half-day session.
 
 ### 4.4 Data hygiene checklist
-- [ ] Inner-join the S&P 500 and VIX on date, so both use the same trading days
-- [ ] Check for missing values, zeros and duplicate dates
-- [ ] Save **one frozen CSV snapshot**, with its download date in the filename, so everyone uses identical data
-- [ ] Record the data source and download date in the report
+- [ ] For the joint comparison, inner-join the S&P 500 and VIX on session date
+- [x] Check the S&P 500 for missing values, zeros, duplicate dates and trading-calendar coverage
+- [x] Freeze the S&P 500 CSV and record source, extraction time and SHA-256 in the manifest
 
 ---
 
@@ -399,13 +399,14 @@ The hold-out and rolling-origin evaluation (§5.3) are the only ML-style element
 ```
 Time_Series_analysis/
 ├── README.md               this proposal
+├── AGENTS.md               verified desktop database guide (English / 中文)
 ├── requirements.txt        Python packages
 ├── .env.example            database settings template (copy to .env on the desktop; never commit .env)
 ├── data/
 │   └── snapshot/           frozen CSVs + manifest.json (committed, so everyone uses identical data)
 ├── src/tsa/                shared toolkit: both analyses import from here
 │   ├── config.py           window, hold-out size, Ljung-Box K, paths  <- change settings ONLY here
-│   ├── data.py             database loader (TODO), validation, alignment, hold-out split
+│   ├── data.py             read-only database loader, validation, alignment, hold-out split
 │   ├── transforms.py       log return, log level, Parkinson volatility
 │   ├── stationarity.py     Box-Cox, ADF, KPSS                          (steps 2-3)
 │   ├── models.py           ARIMA by MLE, candidate table, overfitting, AIC choice (steps 4-6)
@@ -416,6 +417,7 @@ Time_Series_analysis/
 │   └── sp500.py            S&P 500 analysis, steps 1-8  (owner: Li Haohua)
 │                           VIX analysis: added here by the VIX teammate
 ├── reports/
+│   ├── sp500.md            S&P 500 findings (English / 中文)
 │   ├── figures/<series>/   generated figures
 │   └── tables/<series>/    generated tables (CSV)
 └── tests/test_smoke.py     checks of the toolkit on synthetic data
@@ -427,16 +429,14 @@ Time_Series_analysis/
 | Scripts with `# %%` cells instead of notebooks | They run cell by cell in VS Code like a notebook, but git diffs stay readable. |
 | Frozen data snapshot committed to git | Only the desktop can reach the database; everyone else analyses the same CSV. |
 | All settings in `config.py` | Changing the window or K once changes it for both series. |
-| `TODO` markers in the analysis scripts | Mark the places that need a human decision (candidate orders, final model choice, written reasons). |
 
 ### 9.2 Workflow between the Mac and the desktop
 
 ```mermaid
 flowchart LR
-    A["Mac: write code<br/>git push"] --> B["Desktop: git pull<br/>write load_from_database"]
-    B --> C["Desktop: freeze snapshot<br/>commit + push data/snapshot"]
-    C --> D["Everyone: git pull<br/>run the analysis scripts"]
-    D --> E["Commit figures/tables<br/>+ findings"]
+    B["Desktop PostgreSQL"] --> C["Freeze S&P 500 snapshot<br/>with source manifest"]
+    C --> D["Run analysis/sp500.py offline"]
+    D --> E["S&P 500 report<br/>figures and tables"]
 ```
 
 ### 9.3 Commands
@@ -447,15 +447,15 @@ source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m pytest -q                  # toolkit checks on synthetic data
 
-# Desktop only, after writing tsa.data.load_from_database
-cp .env.example .env                 # then fill in the database settings
-PYTHONPATH=src python -m tsa.data freeze     # Windows PowerShell: $env:PYTHONPATH="src"; python -m tsa.data freeze
-git add data/snapshot && git commit -m "Freeze data snapshot" && git push
+# Desktop only, when refreshing the database extract
+python -m pip install "psycopg[binary]>=3.1" "python-dotenv>=1"
+# Configure .env using .env.example
+PYTHONPATH=src python -m tsa.data freeze sp500
+# Windows PowerShell: $env:PYTHONPATH="src"; python -m tsa.data freeze sp500
 
-# Everyone
-git pull
-python analysis/sp500.py             # S&P 500 (VIX: the teammate's own script)
+# Everyone using the frozen snapshot
+python analysis/sp500.py
 ```
 
-### 9.4 Data contract (for whoever writes the database loader)
-`tsa.data.load_from_database(series)` must return **one row per trading day** with columns `date, open, high, low, close` (prices > 0) for `series` = `"sp500"` or `"vix"`. `tsa.data.validate` then checks for duplicate dates, missing closes, non-positive prices and rows with high < low, and stops with a readable error if any are found. The sample window is applied later by `load_aligned`, so the loader can return the full history.
+### 9.4 Data contract
+`tsa.data.load_from_database(series)` returns **one row per trading day** with columns `date, open, high, low, close`. It selects a single active instrument and source and validates unique dates, finite positive prices and OHLC range consistency. The S&P 500 script applies the study window to its own snapshot. `load_aligned` retains the date intersection for the joint analysis.

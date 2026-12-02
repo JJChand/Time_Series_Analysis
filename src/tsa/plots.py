@@ -53,6 +53,8 @@ def forecast_plot(history: pd.Series, actual: pd.Series, table: pd.DataFrame, ti
     ax.fill_between(table["date"], table["lower"], table["upper"], color="tab:red", alpha=0.15,
                     label=f"{int((1 - config.ALPHA) * 100)}% interval")
     ax.plot(table["date"], table["naive"], ":", color="gray", label="naive forecast")
+    if not h.empty:
+        ax.axvline(h.index[-1], color="0.55", linewidth=0.8, linestyle="--")
     ax.set(title=title, ylabel=ylabel)
     ax.legend(fontsize=8, loc="best")
     ax.grid(alpha=0.3)

@@ -1,0 +1,35 @@
+{
+  "series": {
+    "sp500": {
+      "file": "sp500.csv",
+      "rows": 980,
+      "first_date": "2023-01-03",
+      "last_date": "2026-11-27",
+      "sha256": "c63b8cb268412266e5b59cf632a4d4612783673da8370e968f0c6422a37895b8",
+      "created_utc": "2026-12-01T15:50:29+00:00",
+      "table": "market.daily_bars",
+      "venue": "SNP",
+      "symbol": "^GSPC",
+      "source_code": "yahoo_sp500_daily"
+    }
+  },
+  "supplements": {
+    "sp500_2021_2022": {
+      "file": "sp500_2021_2022.csv",
+      "rows": 503,
+      "first_date": "2021-01-04",
+      "last_date": "2022-12-30",
+      "sha256": "38ad10b686762b0b01fd6fa24c279fbaff752e247954e5ff39fe2bfc857a1b49",
+      "created_utc": "2026-12-01T15:56:02+00:00",
+      "symbol": "^GSPC",
+      "source": "Yahoo Finance daily chart (unadjusted index OHLC rounded to 0.01 index points)",
+      "request_url": "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?period1=1609459200&period2=1704067200&interval=1d",
+      "purpose": "2021-start robustness check only",
+      "database_overlap": {
+        "year": 2023,
+        "sessions": 250,
+        "exact_ohlc_matches": 250
+      }
+    }
+  }
+}

@@ -21,5 +21,11 @@ ROLLING_ORIGINS = 60           # README 5.3: rolling-origin evaluation inside th
 MAX_HORIZON = 5                # forecast horizons 1..5
 ACF_LAGS = 40                  # lags shown in ACF / PACF plots
 
+# Coverage checks for the proposed S&P 500 case-study sample.
+SP500_EXPECTED_SESSIONS = 980
+SP500_HOLDOUT_DATES = ("2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-27")
+SP500_ROBUSTNESS_WINDOWS = ("2021-01-01", "2024-01-01")
+SP500_ROBUSTNESS_SUPPLEMENT = "sp500_2021_2022"
+
 # --- Series names ------------------------------------------------------------
 SERIES = ("sp500", "vix")

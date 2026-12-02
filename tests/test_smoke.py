@@ -68,9 +68,22 @@ def test_snapshot_roundtrip_align_and_split(tmp_path, monkeypatch):
     assert len(test) == config.HOLDOUT and train.index.max() < test.index.min()
 
 
-def test_database_loader_is_left_blank():
-    with pytest.raises(NotImplementedError):
-        data.load_from_database("sp500")
+def test_database_loader_rejects_unknown_series():
+    with pytest.raises(ValueError, match="Unknown database series"):
+        data.load_from_database("missing")
+
+
+def test_model_selection_excludes_nonconverged_fits():
+    from tsa import models
+
+    table = pd.DataFrame({
+        "AIC": [10.0, 12.0, 11.0],
+        "converged": [False, True, True],
+        "LB_p_K5": [.6, .6, .01],
+        "LB_p_K10": [.6, .6, .6],
+        "LB_p_K20": [.6, .6, .6],
+    }, index=["nonconverged", "adequate", "rejected"])
+    assert models.select_by_aic(table) == "adequate"
 
 
 # --- statsmodels-dependent ----------------------------------------------------
