@@ -11,6 +11,18 @@
       "venue": "SNP",
       "symbol": "^GSPC",
       "source_code": "yahoo_sp500_daily"
+    },
+    "vix": {
+      "created_utc": "2026-12-02T05:23:16+00:00",
+      "file": "vix.csv",
+      "rows": 980,
+      "first_date": "2023-01-03",
+      "last_date": "2026-11-27",
+      "sha256": "ba82c15a0ab67287074d23fbd858e7f04e108dd80527232e417dbf6386b322c9",
+      "table": "market.daily_bars",
+      "venue": "CBOE",
+      "symbol": "VIX",
+      "source_code": "cboe_vix_daily"
     }
   },
   "supplements": {

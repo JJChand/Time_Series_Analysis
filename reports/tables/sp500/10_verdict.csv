@@ -1,0 +1,6 @@
+test,statistic,supports_feature
+T1 influence,rho_3 = -0.076; without 2025-04: -0.010,False
+T2 robust lag test,robust p at lag 3 = 0.303,False
+T2 robust joint test,"min robust p (K=5,10,20) = 0.538",False
+T3 pulse dummies,ma.L3 p = 0.143; dAIC vs mean = +4.48,False
+T4 out-of-sample (h=1),"DM = -0.05, p = 0.964",False

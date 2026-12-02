@@ -1,0 +1,5 @@
+model,check,bigger_model,new_param,new_coef,new_coef_p,converged,delta_AIC,supports_original
+primary,add AR term,"ARIMA(3, 0, 2)",ar.L3,-0.706129615874809,2.7672727625901512e-05,False,1.5327181506195302,False
+primary,add MA term,"ARIMA(2, 0, 3)",ma.L3,-0.024930284575619018,0.4265257717111982,True,5.557860117673954,True
+alternative,add AR term,"ARIMA(2, 1, 2)",ar.L2,0.8633578012784989,2.888753503075286e-29,False,2.9962590486707086,False
+alternative,add MA term,"ARIMA(1, 1, 3)",ma.L3,0.015476277220701863,0.5555204194845856,True,1.8246860816943808,True

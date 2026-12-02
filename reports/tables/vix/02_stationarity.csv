@@ -1,0 +1,4 @@
+series,n,ADF_stat,ADF_p,KPSS_stat,KPSS_p,KPSS_p_is_bound,verdict
+VIX,973,-5.91766945853095,2.5500228755329344e-07,0.47540317834318097,0.04720649136414844,False,conflicting: borderline / near unit root -> keep d=0 and d=1 candidates
+log VIX,973,-5.413789692045203,3.1684829758402253e-06,0.5799184339711284,0.024461960548079233,False,conflicting: borderline / near unit root -> keep d=0 and d=1 candidates
+diff log VIX,965,-13.318603035890174,6.526848424233404e-25,0.07196600845751763,0.1,True,stationary (both tests agree)

@@ -1,0 +1,3 @@
+d,order,passed_Ljung_Box,role
+0,"(2, 0, 2)",True,primary
+1,"(1, 1, 2)",True,alternative
