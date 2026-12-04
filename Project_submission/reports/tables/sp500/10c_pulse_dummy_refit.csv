@@ -1,0 +1,3 @@
+specification,parameter,coef,p_value,converged,delta_AIC_vs_constant_mean,delta_BIC_vs_constant_mean
+no dummies,ma.L3,-0.0811298417556983,7.548278847816613e-05,True,-1.7790926590128038,12.865141251914793
+5 pulse dummies,ma.L3,-0.04010549580458435,0.14283179265830898,True,4.481976355786173,19.12621026671377
